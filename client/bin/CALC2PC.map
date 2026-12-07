@@ -1,0 +1,296 @@
+
+Merging object attributes
+
+
+Discarded input sections
+
+ .comment       0x00000000       0x70 obj/CALC2PC.o
+ .note.GNU-stack
+                0x00000000        0x0 obj/CALC2PC.o
+ .init.weak_crt
+                0x00000000       0x10 obj/CALC2PC.o
+ .text          0x00000000        0x0 obj/crt0.o
+ .data          0x00000000        0x0 obj/crt0.o
+ .bss           0x00000000        0x0 obj/crt0.o
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+prgm             0x00d1a87f         0x00400000
+bss              0x00d052c6         0x0000ed12
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+                0x00d1a87f                        LOAD_ADDR = 0xd1a87f
+                0x00d052c6                        BSSHEAP_LOW = 0xd052c6
+                0x00d13fd8                        BSSHEAP_HIGH = 0xd13fd8
+                0x00d1a87e                        STACK_HIGH = 0xd1a87e
+                0x00000001                        __TICE__ = 0x1
+                0x00d1a87f                        . = LOAD_ADDR
+
+.header         0x00d1a87f       0x17
+ *(.header)
+ .header        0x00d1a87f        0x3 obj/crt0.o
+ *(.header.icon)
+ .header.icon   0x00d1a882       0x14 obj/CALC2PC.o
+                0x00d1a887                ___description
+
+.init           0x00d1a896      0x111
+ *(.init)
+ .init          0x00d1a896      0x111 obj/crt0.o
+                0x00d1a896                __start
+                0x00d1a8f3                __libload_library_USBDRVCE
+                0x00d1a8fe                _usb_Init
+                0x00d1a902                _usb_Cleanup
+                0x00d1a906                _usb_HandleEvents
+                0x00d1a90a                _usb_RefDevice
+                0x00d1a90e                _usb_UnrefDevice
+                0x00d1a912                _usb_ResetDevice
+                0x00d1a916                _usb_GetConfigurationDescriptorTotalLength
+                0x00d1a91a                _usb_GetDescriptor
+                0x00d1a91e                _usb_SetConfiguration
+                0x00d1a922                _usb_GetDeviceEndpoint
+                0x00d1a926                _usb_GetRole
+                0x00d1a92a                _usb_Transfer
+                0x00d1a92e                _usb_ScheduleTransfer
+                0x00d1a96b                ___exithl
+                0x00d1a96c                _exit.sp
+
+.text           0x00d1a9a7      0x829
+ *(.text.unlikely .text.*_unlikely .text.unlikely.*)
+ *(.text.exit .text.exit.*)
+ *(.text.startup .text.startup.*)
+ *(.text.hot .text.hot.*)
+ *(SORT_BY_NAME(.text.sorted.*))
+ *(.text .stub .text.* .gnu.linkonce.t.*)
+ .text          0x00d1a9a7       0x6a obj/CALC2PC.o
+                0x00d1a9a7                __frameset
+                0x00d1a9b5                __frameset0
+                0x00d1a9c0                _memcpy
+                0x00d1a9e1                _memmove
+ .text._main    0x00d1aa11      0x4ed obj/CALC2PC.o
+                0x00d1aa11                _main
+ .text._log_line
+                0x00d1aefe       0xa6 obj/CALC2PC.o
+ .text._handle_usb_event
+                0x00d1afa4      0x13e obj/CALC2PC.o
+ .text._log_putc
+                0x00d1b0e2       0x9c obj/CALC2PC.o
+ .text._rx_callback
+                0x00d1b17e       0x30 obj/CALC2PC.o
+ .text._detach  0x00d1b1ae       0x22 obj/CALC2PC.o
+ *(.gnu.warning)
+
+.rodata         0x00d1b1d0      0x147
+ *(.rodata .rodata.* .gnu.linkonce.r.*)
+ .rodata._handle_usb_event
+                0x00d1b1d0        0xc obj/CALC2PC.o
+ .rodata._.str  0x00d1b1dc        0xf obj/CALC2PC.o
+ .rodata._.str.1
+                0x00d1b1eb       0x16 obj/CALC2PC.o
+ .rodata._.str.2
+                0x00d1b201       0x11 obj/CALC2PC.o
+ .rodata._.str.3
+                0x00d1b212       0x15 obj/CALC2PC.o
+ .rodata._.str.4
+                0x00d1b227       0x12 obj/CALC2PC.o
+ .rodata._.str.5
+                0x00d1b239       0x12 obj/CALC2PC.o
+ .rodata._.str.6
+                0x00d1b24b        0xe obj/CALC2PC.o
+ .rodata._.str.7
+                0x00d1b259        0xf obj/CALC2PC.o
+ .rodata._.str.8
+                0x00d1b268        0xd obj/CALC2PC.o
+ .rodata._letter_map
+                0x00d1b275       0x40 obj/CALC2PC.o
+ .rodata._number_map
+                0x00d1b2b5       0x40 obj/CALC2PC.o
+ .rodata.libload
+                0x00d1b2f5       0x22 obj/crt0.o
+
+.init_array     0x00d1b317        0x0
+                [!provide]                        PROVIDE (__init_array_start = .)
+ *(.preinit_array)
+ *(SORT_BY_INIT_PRIORITY(.init_array.*))
+ *(.init_array)
+                [!provide]                        PROVIDE (__init_array_end = .)
+
+.fini_array     0x00d1b317        0x0
+                [!provide]                        PROVIDE (__fini_array_start = .)
+ *(SORT_BY_INIT_PRIORITY(.fini_array.*))
+ *(.fini_array)
+                [!provide]                        PROVIDE (__fini_array_end = .)
+                0x00d1b317                        ___data_low = .
+
+.data           0x00d1b317        0x1
+ *(.data .data.* .gnu.linkonce.d.*)
+ .data._alpha_mode
+                0x00d1b317        0x1 obj/CALC2PC.o
+ *(.data1)
+                0x00d1b318                        ___runprgm_reloc_start = .
+ *(.runprgm.reloc)
+                0x00d1b318                        ___runprgm_reloc_end = .
+                0x00d1b318                        ___data_high = .
+                0x00000001                        ___data_len = (___data_high - ___data_low)
+                0x00d052c6                        . = BSSHEAP_LOW
+                0x00d052c6                        ___bss_low = .
+
+.bss            0x00d052c6      0x25c
+ *(.dynbss)
+ *(.bss .bss.* .gnu.linkonce.b.*)
+ .bss._log_dirty
+                0x00d052c6        0x1 obj/CALC2PC.o
+ .bss._in_dirty
+                0x00d052c7        0x1 obj/CALC2PC.o
+ .bss._log_lines
+                0x00d052c8       0xd8 obj/CALC2PC.o
+ .bss._log_col  0x00d053a0        0x1 obj/CALC2PC.o
+ .bss._dev      0x00d053a1        0x3 obj/CALC2PC.o
+ .bss._attach.cfg
+                0x00d053a4       0x80 obj/CALC2PC.o
+ .bss._device_ready
+                0x00d05424        0x1 obj/CALC2PC.o
+ .bss._in_len   0x00d05425        0x1 obj/CALC2PC.o
+ .bss._in_buf   0x00d05426       0x33 obj/CALC2PC.o
+ .bss._tx_buf   0x00d05459       0x40 obj/CALC2PC.o
+ .bss._rx_done  0x00d05499        0x1 obj/CALC2PC.o
+ .bss._rx_status
+                0x00d0549a        0x3 obj/CALC2PC.o
+ .bss._rx_len   0x00d0549d        0x3 obj/CALC2PC.o
+ .bss._rx_buf   0x00d054a0       0x40 obj/CALC2PC.o
+ .bss._line_len
+                0x00d054e0        0x1 obj/CALC2PC.o
+ .bss._line_buf
+                0x00d054e1       0x40 obj/CALC2PC.o
+ .bss._read_pending
+                0x00d05521        0x1 obj/CALC2PC.o
+ *(COMMON)
+                0x00d05522                        ___bss_high = .
+                0x0000025c                        ___bss_len = (___bss_high - ___bss_low)
+                0x00000001                        ASSERT ((. <= BSSHEAP_HIGH), Error: BSS exceed BSSHEAP_HIGH limit)
+                0x00d05522                        ___heap_low = .
+                0x00d13fd8                        . = BSSHEAP_HIGH
+                0x00d13fd8                        ___heap_high = .
+
+.runprgm
+ *(.runprgm.reloc)
+
+.debug_info
+ *(.debug_info .debug_info.*)
+
+.debug_abbrev
+ *(.debug_abbrev .debug_abbrev.*)
+
+.debug_line
+ *(.debug_line .debug_line.*)
+
+.debug_line_str
+ *(.debug_line_str .debug_line_str.*)
+
+.debug_str
+ *(.debug_str .debug_str.*)
+
+.debug_str_offsets
+ *(.debug_str_offsets .debug_str_offsets.*)
+
+.debug_addr
+ *(.debug_addr .debug_addr.*)
+
+.debug_aranges
+ *(.debug_aranges .debug_aranges.*)
+
+.debug_ranges
+ *(.debug_ranges .debug_ranges.*)
+
+.debug_rnglists
+ *(.debug_rnglists .debug_rnglists.*)
+
+.debug_loc
+ *(.debug_loc .debug_loc.*)
+
+.debug_loclists
+ *(.debug_loclists .debug_loclists.*)
+
+.debug_frame
+ *(.debug_frame .debug_frame.*)
+
+.debug_macro
+ *(.debug_macro .debug_macro.*)
+
+.debug_macinfo
+ *(.debug_macinfo .debug_macinfo.*)
+
+.debug_names
+ *(.debug_names .debug_names.*)
+
+.debug_pubnames
+ *(.debug_pubnames .debug_pubnames.*)
+
+.debug_pubtypes
+ *(.debug_pubtypes .debug_pubtypes.*)
+
+.debug_types
+ *(.debug_types .debug_types.*)
+
+.debug_sup
+ *(.debug_sup .debug_sup.*)
+
+.debug_cu_index
+ *(.debug_cu_index .debug_cu_index.*)
+
+.debug_tu_index
+ *(.debug_tu_index .debug_tu_index.*)
+
+.gdb_index
+ *(.gdb_index)
+
+.debug_gdb_scripts
+ *(.debug_gdb_scripts)
+
+.debug_abbrev.dwo
+ *(.debug_abbrev.dwo .debug_abbrev.dwo.*)
+
+.debug_info.dwo
+ *(.debug_info.dwo .debug_info.dwo.*)
+
+.debug_line.dwo
+ *(.debug_line.dwo .debug_line.dwo.*)
+
+.debug_loclists.dwo
+ *(.debug_loclists.dwo .debug_loclists.dwo.*)
+
+.debug_macro.dwo
+ *(.debug_macro.dwo .debug_macro.dwo.*)
+
+.debug_rnglists.dwo
+ *(.debug_rnglists.dwo .debug_rnglists.dwo.*)
+
+.debug_str.dwo
+ *(.debug_str.dwo .debug_str.dwo.*)
+
+.debug_str_offsets.dwo
+ *(.debug_str_offsets.dwo .debug_str_offsets.dwo.*)
+
+.eh_frame
+ *(.eh_frame)
+
+.eh_frame_hdr
+ *(.eh_frame_hdr)
+
+/DISCARD/
+ *(.comment)
+ *(.note*)
+                [!provide]                        PROVIDE (___runprgm_reloc_len = (___runprgm_reloc_end - ___runprgm_reloc_start))
+LOAD obj/CALC2PC.o
+LOAD obj/crt0.o
+START GROUP
+LOAD C:/Users/weiqi/Documents/CEdev/lib/libc/allocator_standard.a
+LOAD C:/Users/weiqi/Documents/CEdev/lib/crt/libcrt.a
+LOAD C:/Users/weiqi/Documents/CEdev/lib/ce/libce.a
+LOAD C:/Users/weiqi/Documents/CEdev/lib/softfloat/libsoftfloat.a
+LOAD C:/Users/weiqi/Documents/CEdev/lib/libc/libc_os.a
+LOAD C:/Users/weiqi/Documents/CEdev/lib/libcxx/libcxx.a
+END GROUP
+OUTPUT(bin/CALC2PC.obj elf32-z80)

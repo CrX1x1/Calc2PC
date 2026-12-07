@@ -1,0 +1,109 @@
+<!-- written heavily by AI -->
+
+<!DOCTYPE html>
+<title>WebUSB test</title>
+<h2>WebUSB test harness for Pico</h2>
+
+<button id="connect">Connect</button>
+<button id="disconnect">Disconnect</button>
+<p>
+    <input id="msg" size="40" value="hello, users">
+    <label><input type="checkbox" id="hex"> send as hex</label>
+    <button id="send" disabled>Send</button>
+</p>
+<pre id="log"></pre>
+
+<script>
+const VID = 0xcafe;
+const IFACE = 0; // ITF_NUM_VENDOR
+let dev = null, epIn = null, epOut = null, reading = false;
+
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+function log(s) {
+  logEl.textContent += new Date().toLocaleTimeString() + "  " + s + "\n";
+  window.scrollTo(0, document.body.scrollHeight);
+}
+function setConnected(on) {
+  $("connect").disabled = on;
+  $("disconnect").disabled = !on;
+  $("send").disabled = !on;
+}
+function show(bytes) {
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, "0")).join(" ");
+  const txt = [...bytes].map(b => b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : ".").join("");
+  return `${bytes.length} bytes: ${hex}  |${txt}|`;
+}
+async function connect() {
+  try {
+    dev = await navigator.usb.requestDevice({ filters: [{ vendorId: VID }] });
+    await dev.open();
+    if (dev.configuration === null) await dev.selectConfiguration(1);
+    await dev.claimInterface(IFACE);
+
+    const eps = dev.configuration.interfaces
+      .find(i => i.interfaceNumber === IFACE).alternate.endpoints;
+    epIn  = eps.find(e => e.direction === "in"  && e.type === "bulk").endpointNumber;
+    epOut = eps.find(e => e.direction === "out" && e.type === "bulk").endpointNumber;
+
+    log(`connected: ${dev.productName} (serial ${dev.serialNumber}), IN ep ${epIn}, OUT ep ${epOut}`);
+    setConnected(true);
+    readLoop();
+  } catch (e) {
+    log("connect failed: " + e);
+    if (String(e).includes("Access denied") || String(e).includes("claimInterface")) {
+      log("(On Windows the device needs the WinUSB driver, and no other app can be holding it.)");
+    }
+  }
+}
+async function readLoop() {
+  reading = true;
+  while (reading) {
+    try {
+      const r = await dev.transferIn(epIn, 64);
+      if (r.status === "ok" && r.data.byteLength) {
+        log("RX " + show(new Uint8Array(r.data.buffer)));
+      } else if (r.status === "stall") {
+        await dev.clearHalt("in", epIn);
+      }
+    } catch (e) {
+      if (reading) log("read stopped: " + e);
+      break;
+    }
+  }
+  reading = false;
+}
+async function send() {
+  let bytes;
+  const text = $("msg").value;
+  if ($("hex").checked) {
+    const parts = text.trim().split(/\s+/).filter(Boolean);
+    bytes = Uint8Array.from(parts.map(p => parseInt(p, 16)));
+    if (parts.some(p => !/^[0-9a-fA-F]{1,2}$/.test(p))) { log("bad hex input"); return; }
+  } else {
+    bytes = new TextEncoder().encode(text);
+  }
+  try {
+    const r = await dev.transferOut(epOut, bytes);
+    log(`TX ${show(bytes)} -> ${r.status}, ${r.bytesWritten} written`);
+  } catch (e) {
+    log("send failed: " + e);
+  }
+}
+async function disconnect() {
+  reading = false;
+  try { await dev.releaseInterface(IFACE); await dev.close(); } catch (e) { log("close: " + e); }
+  dev = null;
+  setConnected(false);
+  log("disconnected");
+}
+
+$("connect").onclick = connect;
+$("disconnect").onclick = disconnect;
+$("send").onclick = send;
+$("msg").onkeydown = e => { if (e.key === "Enter" && !$("send").disabled) send(); };
+navigator.usb.addEventListener("disconnect", e => {
+  if (e.device === dev) { reading = false; dev = null; setConnected(false); log("device unplugged"); }
+});
+if (!navigator.usb) log("WebUSB isn't available here. Use Chrome or Edge, on https:// or localhost.");
+</script>

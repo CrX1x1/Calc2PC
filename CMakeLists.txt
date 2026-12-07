@@ -41,8 +41,8 @@ pico_set_program_name(Calc2PC "Calc2PC")
 pico_set_program_version(Calc2PC "0.1")
 
 # Modify the below lines to enable/disable output over UART/USB
-pico_enable_stdio_uart(Calc2PC 0)
-pico_enable_stdio_usb(Calc2PC 1) #will need for debugging without calculator.
+pico_enable_stdio_uart(Calc2PC 1)
+pico_enable_stdio_usb(Calc2PC 0)
 
 # Add the standard library to the build
 target_link_libraries(Calc2PC
@@ -59,6 +59,9 @@ target_link_libraries(Calc2PC
         pico_cyw43_arch_none
         pico_btstack_ble
         pico_btstack_cyw43
+        pico_multicore
+        tinyusb_device
+        tinyusb_board #finally adding to-calc connectivity
         )
 pico_btstack_make_gatt_header(Calc2PC PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/bridge.gatt
@@ -69,3 +72,5 @@ pico_add_extra_outputs(Calc2PC)
 
 # quick iteration, only for small
 #pico_set_binary_type(Calc2PC no_flash)
+# add descriptors
+target_sources(Calc2PC PRIVATE usb_descriptors.c)

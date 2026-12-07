@@ -4,11 +4,22 @@
 #include "pico/cyw43_arch.h"
 #include "btstack.h"
 #include "bridge.h" //should be generated from bridge.gatt
+#include "tusb.h" // connection to calculator via raw bulk.
+#include "pico/multicore.h" //core 0 for USB, core 1 for BTstack
+#include "pico/util/queue.h" // for circular buffer
 
-#define RX_BUFFER_CAP 256
-static uint8_t rx_buf[RX_BUFFER_CAP];
-static volatile size_t rx_buf_len = 0;
-static volatile bool rx_ready = false;
+
+#define CHUNK_CAP 64
+typedef struct {
+    uint8_t len;
+    uint8_t data[CHUNK_CAP];
+} chunk_t;
+
+static queue_t usb_to_ble_q;
+static queue_t ble_to_usb_q;
+#define QUEUE_CAP 64
+static volatile bool link_ready = false; // true if computer is connected and subscribed
+
 
 static uint8_t advertisement_data[] = {
     0x02, BLUETOOTH_DATA_TYPE_FLAGS, 0x06, // Flags, LE general discoverable, BR/EDR not supported
@@ -17,9 +28,18 @@ static uint8_t advertisement_data[] = {
 };
 
 static btstack_packet_callback_registration_t hci_event_cb;
-static hci_con_handle_t connection_handle = HCI_CON_HANDLE_INVALID;
-static bool notify_enabled = false;
+static volatile hci_con_handle_t connection_handle = HCI_CON_HANDLE_INVALID;
+static volatile bool notify_enabled = false;
+static volatile bool flush_usb_to_ble = false;
 static btstack_packet_callback_registration_t sm_event_callback_registration;
+
+static uint32_t core1_stack[2048]; // 8KB stack for core 1
+
+// core 1, bluetooth
+
+static void update_link_ready(void) {
+    link_ready = notify_enabled && connection_handle != HCI_CON_HANDLE_INVALID;
+}
 
 static void sm_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
@@ -43,8 +63,7 @@ static void sm_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *pa
         default:
             break;
     } 
-    // Windows, stop disconnecting, dammit
-    // maybe if i simply download nrf connect...
+    // note to self: don't freak out if windows disconnects, it expects an app to subscribe.
 }
 
 static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
@@ -64,6 +83,8 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
         case HCI_EVENT_DISCONNECTION_COMPLETE:
             connection_handle = HCI_CON_HANDLE_INVALID;
             notify_enabled = false;
+            flush_usb_to_ble = true;
+            update_link_ready();
             //print reason for disconnection
             uint8_t reason = hci_event_disconnection_complete_get_reason(packet);
             printf("[BT] Disconnection reason: %02X\n", reason);
@@ -73,6 +94,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
         case HCI_EVENT_LE_META:
             if (hci_event_le_meta_get_subevent_code(packet) != HCI_SUBEVENT_LE_CONNECTION_COMPLETE) break;
             connection_handle = hci_subevent_le_connection_complete_get_connection_handle(packet);
+            update_link_ready();
             printf("[BT] Connected. Handle: %04X\n", connection_handle);
             break;
         case HCI_EVENT_GATTSERVICE_META:
@@ -86,11 +108,13 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
             break;
     }
 }
+// split writes to chunks and hand to core 0.
 
-static int att_write_callback(hci_con_handle_t con_handle, 
+static int att_write_callback(hci_con_handle_t con_handle, // ai polished
     uint16_t attribute_handle, uint16_t transaction_mode,
     uint16_t offset, uint8_t *buffer, uint16_t buffer_size) {
-    if (transaction_mode == ATT_TRANSACTION_MODE_CANCEL) return 0;
+    if (transaction_mode == ATT_TRANSACTION_MODE_CANCEL ||
+        transaction_mode == ATT_TRANSACTION_MODE_VALIDATE) return 0;
 
     connection_handle = con_handle;
 
@@ -103,35 +127,42 @@ static int att_write_callback(hci_con_handle_t con_handle,
         {
             uint16_t cfg = little_endian_read_16(buffer, 0);
             notify_enabled = (cfg == GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION);
+            update_link_ready();
             printf("[BT] Notify enabled: %s\n", notify_enabled ? "true" : "false");
         }
         return 0;
 
-    case ATT_CHARACTERISTIC_78bb167d_4a9a_4f36_8b30_03887a6e9f7e_01_VALUE_HANDLE:
+    case ATT_CHARACTERISTIC_78bb167d_4a9a_4f36_8b30_03887a6e9f7e_01_VALUE_HANDLE: {
         if (buffer == NULL || buffer_size == 0) {
             printf("[BT] RX write has no data to process\n");
             return 0;
         }
-        if ((size_t)offset + (size_t)buffer_size > RX_BUFFER_CAP) {
-            printf("[ERR] Buffer overflow attempt: offset %u, buffer size %u, RX_BUFFER_CAP %u\n", offset, buffer_size, RX_BUFFER_CAP);
-            return 0;
-        }
-        if (offset == 0) {
-            rx_buf_len = 0;
-        }
-        memcpy(&rx_buf[offset], buffer, buffer_size);
-        if ((size_t)offset + (size_t)buffer_size > rx_buf_len) {
-            rx_buf_len = (size_t)offset + (size_t)buffer_size;
-        }
-        rx_ready = true;
-        printf("[BT] Received data: %u bytes: ", buffer_size);
-        printf_hexdump(buffer, buffer_size);
+        (void)offset; // byte stream: chunks are appended in arrival order
 
-        if (notify_enabled && connection_handle != HCI_CON_HANDLE_INVALID) {
-            uint16_t echo_len = (uint16_t)rx_buf_len;
-            att_server_notify(connection_handle, ATT_CHARACTERISTIC_78bb167d_4a9a_4f36_8b30_03887a6e9f7f_01_VALUE_HANDLE, rx_buf, echo_len);
+        uint16_t pos = 0;
+        while (pos < buffer_size) {
+            chunk_t c;
+            c.len = (uint8_t)((buffer_size - pos) < CHUNK_CAP ? (buffer_size - pos) : CHUNK_CAP);
+            memcpy(c.data, &buffer[pos], c.len);
+            if (!queue_try_add(&ble_to_usb_q, &c)) {
+                printf("[ERR] BLE->USB queue full, dropped %u bytes\n", (unsigned)(buffer_size - pos));
+                break;
+            }
+            pos = (uint16_t)(pos + c.len);
         }
+
+        printf("[BT] Received data: %u bytes: \"", buffer_size);
+        for (uint16_t i = 0; i < buffer_size; i++) {
+            uint8_t ch = buffer[i];
+            if (ch == '\n')      printf("\\n");
+            else if (ch == '\r') printf("\\r");
+            else if (ch == '\t') printf("\\t");
+            else if (ch >= 0x20 && ch <= 0x7E) putchar((int)ch);
+            else                 printf("\\x%02X", (unsigned)ch);
+        }
+        printf("\"\n");
         return 0;
+    }
 
     default:
         printf("[BT] Write request for handle %04X, mode %u, offset %u, data: ",
@@ -144,28 +175,7 @@ static int att_write_callback(hci_con_handle_t con_handle,
         return 0;
     }
 }
-/*
-static uint16_t att_read_callback(hci_con_handle_t con_handle, uint16_t attribute_handle, uint16_t offset, uint8_t *buffer, uint16_t buffer_size) {
-    (void)con_handle;
 
-    (void)offset;
-    (void)buffer;
-    (void)buffer_size;
-
-    if (attribute_handle == 0x0000 ||  buffer == NULL || buffer_size == 0) {
-        printf("[BT] Read request for handle %04X, offset %u, buffer status %u, buffer size %u - No data to read\n", attribute_handle, offset, buffer != NULL, buffer_size);
-        return 0; // No data to read
-    }
-    printf("[BT] Read request for handle %04X, offset %u, buffer status %u, buffer size %u\n", attribute_handle, offset, buffer != NULL, buffer_size);
-    if (attribute_handle == ATT_CHARACTERISTIC_78bb167d_4a9a_4f36_8b30_03887a6e9f7f_01_VALUE_HANDLE) {
-        uint16_t cfg = notify_enabled ? GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION : 0;
-        return att_read_callback_handle_little_endian_16(cfg, offset, buffer, buffer_size);
-    }
-
-    return 0;
-}
-*/
-//the following read callback is patched by AI given my research.
 static uint16_t att_read_callback(hci_con_handle_t con_handle,
                                   uint16_t att_handle,
                                   uint16_t offset,
@@ -185,14 +195,52 @@ static uint16_t att_read_callback(hci_con_handle_t con_handle,
     return 0;
 }
 
-int main()
-{
-    stdio_init_all();
-    sleep_ms(2000); // Wait for USB to be ready
-    // Initialize the Wi-Fi chip
+static void service_usb_to_ble(void) {
+    static chunk_t pending;
+    static uint8_t pending_offset = 0;
+    static bool has_pending = false;
+
+    if (flush_usb_to_ble){
+        flush_usb_to_ble = false;
+        has_pending = false;
+        chunk_t dummy;
+        while (queue_try_remove(&usb_to_ble_q, &dummy)) {}
+    }
+    if (!link_ready) return;
+
+    if (!has_pending) {
+        if (!queue_try_remove(&usb_to_ble_q, &pending)) return;
+        pending_offset = 0;
+        has_pending = true;
+    }
+
+    async_context_t *context = cyw43_arch_async_context();
+    async_context_acquire_lock_blocking(context);
+    hci_con_handle_t con_handle = connection_handle;
+    if (con_handle != HCI_CON_HANDLE_INVALID && att_server_can_send_packet_now(con_handle)) {
+        uint16_t mtu = att_server_get_mtu(con_handle);
+        uint16_t chunk_len = mtu > 3 ? (uint16_t)(mtu - 3) : 20;
+        uint16_t remaining = (uint16_t)(pending.len - pending_offset);
+        if (chunk_len > remaining) chunk_len = remaining;
+        uint8_t status = att_server_notify(con_handle,
+            ATT_CHARACTERISTIC_78bb167d_4a9a_4f36_8b30_03887a6e9f7f_01_VALUE_HANDLE,
+            &pending.data[pending_offset], chunk_len);
+        if (status == ERROR_CODE_SUCCESS) {
+            pending_offset = (uint8_t)(pending_offset + chunk_len);
+            if (pending_offset >= pending.len) {
+                has_pending = false;
+            }
+        } else {
+            printf("[ERR] Failed to send notification, status: %02X\n", status);
+        }
+    }
+    async_context_release_lock(context);
+}
+
+static void core1_entry(void) {
     if (cyw43_arch_init()) {
         printf("[ERR] Wi-Fi init failed\n");
-        return -1;
+        while (true) tight_loop_contents();
     }
     l2cap_init();
     sm_init();
@@ -204,17 +252,92 @@ int main()
     hci_event_cb.callback = &packet_handler;
     hci_add_event_handler(&hci_event_cb);
     hci_power_control(HCI_POWER_ON);
-    printf("[INFO] wireless init succeeded\n");
+    printf("[INFO] Wireless init succeeded\n");
     cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1);
-    /*
-    uint32_t tick = 0;
+
     while (true) {
-        printf("[DEBUG] Debug tick: %lu\n", (unsigned long)tick++);
-        sleep_ms(1000);
-    }
-    */
-   while (true) {
         cyw43_arch_poll();
-        sleep_ms(10);
-   }
+        service_usb_to_ble();
+        sleep_ms(1);
+    }
+}
+    
+
+// core 0, USB
+
+void tud_mount_cb(void) {
+    printf("[USB] Connected.\n");
+}
+void tud_umount_cb(void) {
+    printf("[USB] Disconnected.\n");
+}
+
+static void service_usb_rx(void) {
+    chunk_t c;
+    while (tud_vendor_available()) {
+        if (!link_ready) {
+            tud_vendor_read(c.data, CHUNK_CAP);
+            continue;
+        }
+        if (queue_is_full(&usb_to_ble_q)) {
+            break; // drop data if queue is full
+        }
+        uint32_t read = tud_vendor_read(c.data, CHUNK_CAP);
+        if (read == 0) break;
+        c.len = (uint8_t)read;
+        queue_try_add(&usb_to_ble_q, &c);
+    }
+}
+
+static void service_usb_tx (void) {
+    static chunk_t pending;
+    static uint8_t pending_offset = 0;
+    static bool has_pending = false;
+
+    while (true) {
+        if (!has_pending) {
+            if (!queue_try_remove(&ble_to_usb_q, &pending)) break;
+            pending_offset = 0;
+            has_pending = true;
+        }
+
+        if (!tud_vendor_mounted()) {
+            has_pending = false;
+            continue;
+        }
+        uint32_t room = tud_vendor_write_available();
+        if (room == 0) {
+            break;
+        }
+        uint16_t remaining = (uint16_t)(pending.len - pending_offset);
+        uint16_t accepted = tud_vendor_write(&pending.data[pending_offset], remaining < room ? remaining : room);
+        pending_offset = (uint8_t)(pending_offset + accepted);
+        if (pending_offset >= pending.len) {
+            has_pending = false;
+        } else {
+            break;
+        }
+    }
+    tud_vendor_write_flush();
+}
+
+int main()
+{
+    stdio_init_all();
+    sleep_ms(2000); // Wait for USB to be ready
+    
+    multicore_lockout_victim_init(); // pause core 0 if core 1 is writing flash
+
+    queue_init(&usb_to_ble_q, sizeof(chunk_t), QUEUE_CAP);
+    queue_init(&ble_to_usb_q, sizeof(chunk_t), QUEUE_CAP);
+
+    multicore_launch_core1_with_stack(core1_entry, core1_stack, sizeof(core1_stack));
+
+    tusb_init();
+    while (true) {
+        tud_task();
+        service_usb_rx();
+        service_usb_tx();
+        sleep_ms(1);
+    }
 }
