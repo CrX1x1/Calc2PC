@@ -20,12 +20,17 @@ class BLEClient:
         self.notify_uuid = notify_uuid
         self.on_status = on_status or (lambda status: print(f"[BLEClient] {status}"))
         self._stop_event = asyncio.Event()
-
+        self._rx_buf = bytearray()
     def stop(self) -> None:
         self._stop_event.set()
 
     async def _handle_notify(self, _sender, data: bytearray) -> None:
-        await self.rx_queue.put(bytes(data))
+        self._rx_buf += data
+        while (i := self._rx_buf.find(b"\n")) != -1:# this patch suggested and done by AI
+            line = bytes(self._rx_buf[:i])
+            del self._rx_buf[:i + 1]
+            if line:
+                await self.rx_queue.put(line)
     async def run(self) -> None:
         while not self._stop_event.is_set():
             try:
@@ -47,7 +52,9 @@ class BLEClient:
                             continue
 
                         try:
-                            await client.write_gatt_char(self.write_uuid, data, response = False)
+                            chunk = max(20, client.mtu_size - 3)  # BLE payload size limit
+                            for i in range(0, len(data), chunk):
+                                await client.write_gatt_char(self.write_uuid, data[i:i + chunk], response=False)
                         finally:
                             self.tx_queue.task_done()
             except asyncio.CancelledError:

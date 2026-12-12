@@ -2,13 +2,16 @@ import asyncio
 import os #env var
 import ble
 import gateway
-
-TOKEN = os.environ.get("TOKEN") # careful with your discord token
-
+try:
+    TOKEN = os.environ.get("TOKEN") # careful with your discord token
+except KeyError:
+    raise RuntimeError("TOKEN env var not set, please set it to your user token.")
+if TOKEN is None: #ai gave this suggestion
+    raise RuntimeError("TOKEN env var not set, please set it to your user token.")
 id_pair = tuple[int, int] #guild_id, channel_id
 
 CHANNELS: dict[str, id_pair] = { #don't even try looking up the server id lol, it's random
-    "general": (9872394873459872344, 876235987345987374),  # (guild_id, channel_id)
+    "general": (int(input("Enter guild ID: ")), int(input("Enter channel ID: "))),  # (guild_id, channel_id)
     "bot-commands": (8974539823587634555, 123456789012345678),  # Replace with your actual channel ID
 }
 

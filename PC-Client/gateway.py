@@ -79,7 +79,8 @@ class DiscordGateway:
             if not parts:
                 return
             formatted_message = f"{message.author.name}: {' '.join(parts)}"
-            await self.tx_queue.put(formatted_message.encode("utf-8")[:self.max_len]) 
+            text = formatted_message.replace("\n", " ") # fix suggested by AI
+            await self.tx_queue.put(text.encode("utf-8")[: self.max_len - 1] + b"\n")
 
     async def _resolve_channel(self, target_id: int) -> Optional[discord.abc.Messageable]:
         if self._resolved_channel_id == target_id and self._resolved_channel is not None:
