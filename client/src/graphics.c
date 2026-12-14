@@ -9,7 +9,6 @@
 #define LCD_H 240u
 #define LCD_PITCH_4B (LCD_W / 2u) // 160 bytes a row
 
-#define FB_SIZE (LCD_WIDTH * LCD_HEIGHT / 2) // 4bpp framebuffer size
 #define LCD_INT_LNBU (1 << 2) // "next base address update" status bit
 
 // control register values for the LCD controller
@@ -17,19 +16,35 @@
 #define LCD_CTRL_NORMAL 0x0092Du
 
 // Baked 8x14 4bpp glyph cell: 1px halo/margin around the 6x12 glyph
-#define CELL_W 8
-#define CELL_H 14
 #define CELL_BYTES (CELL_W / 2)
 
-// adjust for looks
+// AA presets
+#define AA_MARGIN   2
+// medium preset
+/*
 #define AA_W_ORTH   6
 #define AA_W_BRIDGE 4
 #define AA_W_DIAG   3
 #define AA_W_FAR    1
-#define AA_MARGIN   2
+*/
 
-static uint8_t *lcd4_draw, *lcd4_show, *lcd4_pend, *lcd4_spare;
-static uint8_t font6x12_cells[FONT6X12_GLYPH_COUNT][CELL_H][CELL_BYTES];
+// subtle preset
+#define AA_W_ORTH   3
+#define AA_W_BRIDGE 2
+#define AA_W_DIAG   1
+#define AA_W_FAR    0
+
+// light preset
+/*
+#define AA_W_ORTH   4
+#define AA_W_BRIDGE 3
+#define AA_W_DIAG   2
+#define AA_W_FAR    0
+*/
+
+static uint8_t *lcd4_show, *lcd4_pend, *lcd4_spare;
+uint8_t *lcd4_draw;
+static uint8_t font6x12_cells[FONT6X12_CHAR_COUNT][CELL_H][CELL_BYTES];
 static uint8_t font6x12_baked = 0u;
 
 static void aa_build_cell(char c, uint8_t cell[CELL_H][CELL_BYTES]) {
@@ -79,7 +94,7 @@ static void aa_init_cells(void) {
     if (font6x12_baked) {
         return;
     }
-    for (unsigned i = 0; i < FONT6X12_GLYPH_COUNT; i++) {
+    for (unsigned i = 0; i < FONT6X12_CHAR_COUNT; i++) {
         aa_build_cell((char)(FONT6X12_FIRST_CHAR + i), font6x12_cells[i]);
     }
     font6x12_baked = 1u;
@@ -96,7 +111,7 @@ static inline void aa_blit_cell(uint8_t *fb, int x, int y, const uint8_t cell[CE
     }
 }
 
-static void draw_glyph6x12_aa(uint8_t *buf, int x0, int y0, char c) {
+void draw_glyph6x12_aa(uint8_t *buf, int x0, int y0, char c) {
     aa_init_cells();
     unsigned uc = (unsigned char)c;
     unsigned idx = (uc < FONT6X12_FIRST_CHAR || uc > FONT6X12_LAST_CHAR)
@@ -105,7 +120,7 @@ static void draw_glyph6x12_aa(uint8_t *buf, int x0, int y0, char c) {
     aa_blit_cell(buf, x0, y0, font6x12_cells[idx]);
 }
 
-static void lcd4_fill_rect(uint8_t *buf, int x, int y, int w, int h, uint8_t color) {
+void lcd4_fill_rect(uint8_t *buf, int x, int y, int w, int h, uint8_t color) {
     if (w <= 0 || h <= 0){
         return;
     }
@@ -177,7 +192,7 @@ static inline void lcd4_max_px4(uint8_t *buf, int x, int y, uint8_t color) {
     }   
 }
 
-static void lcd4_draw_rect(uint8_t *buf, int x, int y, int w, int h, uint8_t color, uint8_t aa_shade) {
+void lcd4_draw_rect(uint8_t *buf, int x, int y, int w, int h, uint8_t color, uint8_t aa_shade) {
     if (w <= 0 || h <= 0) {
         return;
     }
@@ -206,11 +221,11 @@ static void lcd4_draw_rect(uint8_t *buf, int x, int y, int w, int h, uint8_t col
     }
 }
 
-static void lcd4_begin(void) {
+void lcd4_begin(void) {
     memset(lcd_Ram, 0, LCD_SIZE); // the whole VRAM, not just the buffer.
     for (int i = 0; i < 16; i++) {
         unsigned g = (unsigned)(i * 31 / 15);
-        lcd_palette[i] = (uint16_t)(g | (g << 5) | (g << 10));
+        lcd_Palette[i] = (uint16_t)(g | (g << 5) | (g << 10));
     }
     aa_init_cells();
 
@@ -221,14 +236,13 @@ static void lcd4_begin(void) {
 
     lcd_UpBase = (uint32_t)lcd4_show;
     lcd_Control = LCD_CTRL_4BPP;
-    lcd_Control = LCD_CTRL_4BPP;
 }
 
-static uint8_t *lcd4_latest(void) {
+uint8_t *lcd4_latest(void) {
     return lcd4_pend ? lcd4_pend : lcd4_show;
 }
 
-static void lcd4_swap(void) {
+void lcd4_swap(void) {
     uint8_t *t = lcd4_draw;
 
     if (lcd4_pend && (lcd_IntStatus & LCD_INT_LNBU)) {
@@ -248,7 +262,7 @@ static void lcd4_swap(void) {
     lcd_UpBase = (uint32_t)t; // latched by start of next frame
 }
 
-static void lcd4_end(void) {
+void lcd4_end(void) {
     memset(lcd_Ram, 0, LCD_SIZE);
     lcd_UpBase = (uint32_t)lcd_Ram;
     lcd_Control = LCD_CTRL_NORMAL;
@@ -272,4 +286,38 @@ int lcd4_draw_text(uint8_t *buf, int x, int y, const char *text) {
         x += CELL_W;
     }
     return x;
+}
+
+void lcd4_xor_rect(uint8_t *buf, int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    if (!buf) {
+        return;
+    }
+
+    int x0 = x;
+    int x1 = x + w - 1;
+    int y0 = y;
+    int y1 = y + h - 1;
+
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= (int)LCD_W) x1 = (int)LCD_W - 1;
+    if (y1 >= (int)LCD_H) y1 = (int)LCD_H - 1;
+    if (x0 > x1 || y0 > y1) {
+        return;
+    }
+
+    for (int py = y0; py <= y1; py++) {
+        uint8_t *row = buf + (unsigned)py * LCD_PITCH_4B;
+        for (int px = x0; px <= x1; px++) {
+            uint8_t *p = row + ((unsigned)px >> 1);
+            if ((px & 1) == 0) {
+                *p ^= 0x0Fu;
+            } else {
+                *p ^= 0xF0u;
+            }
+        }
+    }
 }

@@ -17,6 +17,17 @@ CHANNELS: dict[str, id_pair] = { #don't even try looking up the server id lol, i
 
 CHANNEL_KEY = "general"
 
+async def _injector(tx_queue: asyncio.Queue[bytes], max_len: int = 240):
+    while True:
+        try:
+            raw = await asyncio.to_thread(input, "")
+        except EOFError:
+            return
+        line = raw.strip("\r\n")
+        if not line:
+            continue
+        await tx_queue.put(line.encode("utf-8")[:max_len - 1] + b"\n")
+
 async def main() -> None:
     global ble, gateway, CHANNEL_KEY, TOKEN
     channel_id = CHANNELS.get(CHANNEL_KEY)
@@ -29,13 +40,15 @@ async def main() -> None:
     ble = ble.BLEClient(tx_queue = tx_queue, rx_queue = rx_queue)
     gateway = gateway.DiscordGateway(token = TOKEN, guild_channel_id = channel_id, tx_queue = tx_queue, rx_queue = rx_queue)
 
+    injector_task = asyncio.create_task(_injector(tx_queue))
     ble_task = asyncio.create_task(ble.run())
     try:
         await gateway.run()
     finally:
         ble.stop()
         ble_task.cancel()
-        await asyncio.gather(ble_task, return_exceptions=True)
+        injector_task.cancel()
+        await asyncio.gather(ble_task, injector_task, return_exceptions=True)
 
 if __name__ == "__main__":
     try:

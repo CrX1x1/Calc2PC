@@ -3,6 +3,10 @@ import io
 from typing import Optional
 import discord #ensure it is discord.py-self
 import PIL
+from datetime import timezone, timedelta, datetime
+
+TYPING_TTL = timedelta(seconds=10) 
+TYPING_INTERVAL = 5
 
 id_pair = tuple[int, int] #guild_id, channel_id
 
@@ -34,6 +38,7 @@ class DiscordGateway:
         self.client = discord.Client()
         self._resolved_channel_id: Optional[int] = None
         self._resolved_channel: Optional[discord.abc.Messageable] = None
+        self._typing: dict[int, tuple[str, datetime]] = {}
         self._register_events()
 
     def _register_events(self) -> None:
@@ -48,6 +53,7 @@ class DiscordGateway:
             if message.author == self.client.user:
                 return
             ''' # don't ignore self messages, use as indicator to show that the message has been received by discord overlords
+            self._typing.pop(message.author.id, None) # bye bye, they already spat it out
             if not message.channel or message.channel.id != self.channel_id:
                 return
             if not message.guild or message.guild.id != self.guild_id:
@@ -55,12 +61,12 @@ class DiscordGateway:
             parts: list[str] = []
             if message.content:
                 parts.append(message.content)
-            '''
             # only number of files
             if message.attachments:
                 parts.append(f"{len(message.attachments)} attachment(s)")
-            '''
             # experimental approach: include 30*40px downscaled image.
+            # skipped for now, don't feel like it and calc is in grayscale palettized mode.
+            '''
             if message.attachments:
                 for attachment in message.attachments:
                     if attachment.content_type and (attachment.content_type.startswith("image/") or attachment.filename.lower().endswith((".png", ".jpg", ".jpeg", ".gif"))):
@@ -76,11 +82,24 @@ class DiscordGateway:
                             print(f"[Discord] Failed to process image attachment: {e}")
                     else:
                         print(f"[Discord] non-image attachment {attachment.filename} skipped.")
+            '''
             if not parts:
                 return
-            formatted_message = f"{message.author.name}: {' '.join(parts)}"
+            dt = message.created_at
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            ts = dt.astimezone().strftime("%H:%M:%S")
+            formatted_message = f"[{ts}]|{message.author.name}|{' '.join(parts)}"
             text = formatted_message.replace("\n", " ") # fix suggested by AI
             await self.tx_queue.put(text.encode("utf-8")[: self.max_len - 1] + b"\n")
+        @self.client.event
+        async def on_typing(channel, user, when) -> None:
+            if user.id == self.client.user.id:
+                return
+            if channel.id == self.channel_id:
+                now = datetime.now(timezone.utc)
+                self._typing[user.id] = (user.name, now + TYPING_TTL)
+
 
     async def _resolve_channel(self, target_id: int) -> Optional[discord.abc.Messageable]:
         if self._resolved_channel_id == target_id and self._resolved_channel is not None:
@@ -108,6 +127,7 @@ class DiscordGateway:
         return channel
 
     async def switch_channel(self, channel_id: int) -> None:
+        self._typing.clear()
         """Resolve and activate a new channel for incoming and outgoing messages."""
         channel = await self._resolve_channel(channel_id)
         if channel is None:
@@ -147,10 +167,28 @@ class DiscordGateway:
                 print(f"[Discord] Unexpected error: {e}")
             finally:
                 self.rx_queue.task_done()
+    async def _typing_cleanup(self) -> None:
+        await self.client.wait_until_ready()
+
+        while not self.client.is_closed():
+            now = datetime.now(timezone.utc)
+            expired = [
+                uid for uid, (_, expiry) in self._typing.items()
+                if expiry <= now
+            ]
+            for uid in expired:
+                self._typing.pop(uid, None)
+
+            usernames = ",".join(name for name, _ in self._typing.values())
+            text = f"TYPING|{usernames}"
+            await self.tx_queue.put(text.encode("utf-8")[: self.max_len - 1] + b"\n")
+            await asyncio.sleep(TYPING_INTERVAL)
     async def run(self) -> None:
+        typing_task = asyncio.create_task(self._typing_cleanup())
         task = asyncio.create_task(self._rx_consumer())
         try:
             await self.client.start(self.token)
         finally:
+            typing_task.cancel()
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(typing_task, task, return_exceptions=True)

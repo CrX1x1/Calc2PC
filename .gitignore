@@ -1,2 +1,8 @@
 build
-!.vscode/*
+.vscode/*
+/client/obj
+/client/bin
+/client/text_only.c.bak
+/PC-Client/__pycache__
+/PC-Client/dist
+/PC-Client/main.spec

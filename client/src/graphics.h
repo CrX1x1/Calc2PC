@@ -17,11 +17,12 @@ extern uint8_t *lcd4_draw;
 void lcd4_begin(void);
 void lcd4_end(void);
 void lcd4_swap(void);
-void *lcd4_latest(void);
+uint8_t *lcd4_latest(void);
 
 void lcd4_clear(uint8_t *buf, uint8_t color);
 void lcd4_fill_rect(uint8_t *buf, int x, int y, int w, int h, uint8_t color);
 void lcd4_draw_rect(uint8_t *buf, int x, int y, int w, int h, uint8_t color, uint8_t aa_shade);
+void lcd4_xor_rect(uint8_t *buf, int x, int y, int w, int h);
 
 void draw_glyph6x12_aa(uint8_t *buf, int x, int y, char c);
 int lcd4_draw_text(uint8_t *buf, int x, int y, const char *text);
